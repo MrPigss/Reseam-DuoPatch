@@ -1,11 +1,13 @@
 """Focused JADX-fallback comparison; no DEX parser or Android runtime emulation.
-Run: python3 tests/verify_energy.py ORIGINAL_FALLBACK PATCHED_FALLBACK
+Run: python3 tests/verify_energy.py VERSION ORIGINAL_FALLBACK PATCHED_FALLBACK
 """
 import re
 import sys
 from pathlib import Path
 
-before, after = (Path(p).read_text() for p in sys.argv[1:])
+version, original_path, patched_path = sys.argv[1:]
+required_field_helper = {"6.104.5": "defpackage.nvi.k0(", "6.107.4": "defpackage.nxq.P("}[version]
+before, after = (Path(p).read_text() for p in (original_path, patched_path))
 insertions = ["r1 = 25", "r5 = 25", "r4 = r4 & (-257(0xfffffffffffffeff, float:NaN))"]
 for line in insertions:
     assert after.count(line) == 1, line
@@ -34,7 +36,7 @@ assert normalize(before) == normalize(after), "Unexpected change or branch reloc
 assert after.index("if (r2 != r0)") < after.index("r5 = 25") < after.index("r3.a = r5")
 assert after.index("r1 = 25") < after.index("r0.a = r1")
 
-assert after.count("defpackage.nvi.k0(") == 1
+assert after.count(required_field_helper) == 1
 
 # Interpret just the actual synthetic validation/fullness slice of the fallback output.
 body = after.split("r3 = this;", 1)[1].split("public EnergyConfig", 1)[0]
@@ -50,7 +52,7 @@ for mask in range(512):
             while pc < len(lines):
                 s = lines[pc]
                 pc += 1
-                if s.startswith("defpackage.nvi.k0("):
+                if s.startswith(required_field_helper):
                     rejected = True
                     break
                 if s == "return":

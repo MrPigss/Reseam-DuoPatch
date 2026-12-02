@@ -11,7 +11,7 @@ private const val energyOwner = "Lcom/duolingo/core/energy/models/EnergyConfig;"
 
 val energyPatch =
     patch("Energy 25") {
-        compatibleWith(CompatiblePackage("com.duolingo", listOf("6.104.5")))
+        compatibleWith(CompatiblePackage("com.duolingo", listOf("6.104.5", "6.107.4")))
         execute {
             val constructors = klass(energyOwner).classDef.directMethods.filter { it.name == "<init>" }
             val ordinary = constructors.single { it.proto == "(IIJJJIJLjava/lang/Integer;)V" }

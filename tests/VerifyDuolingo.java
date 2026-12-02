@@ -11,15 +11,30 @@ import com.android.tools.smali.dexlib2.dexbacked.instruction.DexBackedInstructio
 import com.android.tools.smali.dexlib2.iface.*;
 import com.android.tools.smali.dexlib2.iface.instruction.*;
 import com.android.tools.smali.dexlib2.iface.instruction.formats.ArrayPayload;
-import com.android.tools.smali.dexlib2.iface.reference.MethodReference;
+import com.android.tools.smali.dexlib2.iface.reference.*;
 
-public class Verify61045 {
+public class VerifyDuolingo {
   static final String OWNER="Lcom/duolingo/core/energy/models/EnergyConfig;";
   static final String ORD=OWNER+"-><init>(IIJJJIJLjava/lang/Integer;)V";
   static final String SYN=OWNER+"-><init>(IIIJJJIJLjava/lang/Integer;Z)V";
-  static final String TARGET="Lf7l;->a()Z";
-  static final Set<String> CALLERS=Set.of("Lyd0;->E(Lvp8;Lgpr;Lfpp;Lsp8;)Ljava/lang/Object;", "Lcom/duolingo/sessionend/NetworkInterstitialAdFragment;->onViewCreated(Lfza0;Landroid/os/Bundle;)V");
-  static final Map<String,String> HASHES=Map.of("com.duolingo.apk","6639406ae10ced95627b0730261c500f6ddcc02d1b4d1704ee4b38fe3791e335", "config.arm64_v8a.apk","1acec42e8bf9eb4acdb08e44627ff30f34b55b95a21c660f8dded37cf3204e89", "config.xxxhdpi.apk","b75c3dd346a521c09660697510c85c453d6a75157c7cdce17acf35df1400202c");
+  record Readiness(String dex, String owner, String holder, String observable, String readyState,
+                   String adsInterface, String adsImplementation, String readinessState, Set<String> callers) {
+    String target() { return owner+"->a()Z"; }
+  }
+  record Fixture(String archiveHash, Map<String,String> hashes, Readiness readiness, int profileDexes, int profileMethods) {}
+  static final Map<String,Fixture> FIXTURES=Map.of(
+    "6.104.5", new Fixture("88ffdaa3156e996bf32e94a3529ad91af16834c666dd739aa25a69b6a1cb6f36",
+      Map.of("com.duolingo.apk","6639406ae10ced95627b0730261c500f6ddcc02d1b4d1704ee4b38fe3791e335", "config.arm64_v8a.apk","1acec42e8bf9eb4acdb08e44627ff30f34b55b95a21c660f8dded37cf3204e89", "config.xxxhdpi.apk","b75c3dd346a521c09660697510c85c453d6a75157c7cdce17acf35df1400202c"),
+      new Readiness("classes5.dex", "Lf7l;", "Lyd0;", "Lxt40;", "Lk7l;", "Lmsh;", "Llth;", "Lawh;",
+        Set.of("Lyd0;->E(Lvp8;Lgpr;Lfpp;Lsp8;)Ljava/lang/Object;", "Lcom/duolingo/sessionend/NetworkInterstitialAdFragment;->onViewCreated(Lfza0;Landroid/os/Bundle;)V")),
+      9, 66340),
+    "6.107.4", new Fixture("95a1ad74eb7beea826efa219dc3b166dc53fb1172bf0206150c9e6c411d886ef",
+      Map.of("com.duolingo.apk","63c35ef7e6dfb35dd281bc34f84412b21ce36aa5c17190fd930010d27df25182", "config.arm64_v8a.apk","a61dd7b62c26ad52c02db82fb25095d047ed8b291ca3692616d221717bf4b8bd", "config.xxxhdpi.apk","9257ebd7a878bdd8cbc3a1632dc14c3a323ded15ef82644b6c0e0eedebb48695"),
+      new Readiness("classes6.dex", "Leol;", "Log9;", "Lw370;", "Ljol;", "Lr5i;", "Lq6i;", "Lg9i;",
+        Set.of("Log9;->w(Lia4;Lets;Lv9n;Lga9;)Ljava/lang/Object;", "Lcom/duolingo/sessionend/NetworkInterstitialAdFragment;->onViewCreated(Luqd0;Landroid/os/Bundle;)V")),
+      10, 69776));
+  final Fixture fixture;
+  VerifyDuolingo(Fixture fixture) { this.fixture=fixture; }
   static final String ORIGINAL_CERT="1233ff6de4c70ef4d7deae54af15b167fc7cfd2539517bd2175870f3cb771731";
   static void check(boolean ok,String message) { if(!ok) throw new AssertionError(message); }
   static byte[] digest(String alg, byte[] b) throws Exception { return MessageDigest.getInstance(alg).digest(b); }
@@ -44,25 +59,26 @@ public class Verify61045 {
     var ad=new Adler32(); ad.update(b,12,b.length-12);
     check(Integer.toUnsignedLong(java.nio.ByteBuffer.wrap(b,8,4).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt())==ad.getValue(),"DEX Adler32: "+name);
   }
-  static Map<String,Method> scan(Path apk) throws Exception {
+  Map<String,Method> scan(Path apk) throws Exception {
+    var readiness=fixture.readiness(); String target=readiness.target();
     var found=new HashMap<String,Method>(); var callers=new HashSet<String>(); int targetCount=0, ordCount=0, synCount=0, callCount=0;
     try(var z=new ZipFile(apk.toFile())) {
       for(var e:entries(z).values()) if(e.getName().matches("classes[0-9]*\\.dex")) {
         byte[] b=z.getInputStream(e).readAllBytes(); dexIntegrity(b,e.getName());
         var dex=new DexBackedDexFile(Opcodes.getDefault(),b);
         for(var c:dex.getClasses()) for(var m:c.getMethods()) {
-          String d=desc(m); boolean keep=c.getType().equals(OWNER) || d.equals(TARGET) || CALLERS.contains(d);
-          if(d.equals(TARGET)) { targetCount++; check(e.getName().equals("classes5.dex"),"readiness DEX"); }
+          String d=desc(m); boolean keep=c.getType().equals(OWNER) || d.equals(target) || readiness.callers().contains(d);
+          if(d.equals(target)) { targetCount++; check(e.getName().equals(readiness.dex()),"readiness DEX"); }
           if(d.equals(ORD)) { ordCount++; check(e.getName().equals("classes.dex"),"ordinary DEX"); }
           if(d.equals(SYN)) { synCount++; check(e.getName().equals("classes.dex"),"synthetic DEX"); }
           if(keep) check(found.put(d,m)==null,"duplicate method "+d);
-          if(m.getImplementation()!=null) for(var i:m.getImplementation().getInstructions()) if(i instanceof ReferenceInstruction r && r.getReference() instanceof MethodReference ref && desc(ref).equals(TARGET)) { callers.add(d); callCount++; }
+          if(m.getImplementation()!=null) for(var i:m.getImplementation().getInstructions()) if(i instanceof ReferenceInstruction r && r.getReference() instanceof MethodReference ref && desc(ref).equals(target)) { callers.add(d); callCount++; }
         }
       }
     }
     check(targetCount==1 && ordCount==1 && synCount==1,"target uniqueness");
-    check(callCount==2 && callers.equals(CALLERS),"readiness callers: "+callers+" count="+callCount);
-    check(found.keySet().containsAll(CALLERS),"missing readiness caller");
+    check(callCount==2 && callers.equals(readiness.callers()),"readiness callers: "+callers+" count="+callCount);
+    check(found.keySet().containsAll(readiness.callers()),"missing readiness caller");
     return found;
   }
   static List<Instruction> ins(Method m) { var result=new ArrayList<Instruction>(); m.getImplementation().getInstructions().forEach(result::add); return result; }
@@ -94,32 +110,51 @@ public class Verify61045 {
     return rows;
   }
   static List<String> handlers(Method m) { var rows=new ArrayList<String>(); for(var t:m.getImplementation().getTryBlocks()) { String s=t.getStartCodeAddress()+":"+t.getCodeUnitCount(); for(var h:t.getExceptionHandlers()) s+=" "+h.getExceptionType()+":"+h.getHandlerCodeAddress(); rows.add(s); } return rows; }
-  static void originalShapes(Map<String,Method> m) {
-    shape(m.get(ORD),65537,13,13,1,0,15,27); shape(m.get(SYN),69633,18,15,3,0,39,71); shape(m.get(TARGET),17,3,1,1,0,26,49);
+  void originalShapes(Map<String,Method> m) {
+    shape(m.get(ORD),65537,13,13,1,0,15,27); shape(m.get(SYN),69633,18,15,3,0,39,71); shape(m.get(fixture.readiness().target()),17,3,1,1,0,26,49);
+    var r=fixture.readiness();
+    var fields=new ArrayList<String>(); var methods=new ArrayList<String>(); var types=new ArrayList<String>(); var branches=new ArrayList<Integer>();
+    for(var i:ins(m.get(r.target()))) {
+      if(i instanceof ReferenceInstruction ref) {
+        var v=ref.getReference();
+        if(v instanceof FieldReference f) fields.add(f.toString());
+        else if(v instanceof MethodReference method) methods.add(desc(method));
+        else if(v instanceof TypeReference t) types.add(t.getType());
+        else throw new AssertionError("unexpected readiness reference: "+v);
+      }
+      if(i instanceof OffsetInstruction b) branches.add(b.getCodeOffset());
+    }
+    String holder=r.holder()+"->", obj=":Ljava/lang/Object;", getValue=r.observable()+"->getValue()Ljava/lang/Object;";
+    check(fields.equals(List.of(r.owner()+"->b:"+r.holder(),holder+"c"+obj,holder+"d"+obj,holder+"b"+obj,holder+"f"+obj)),"readiness field references");
+    check(methods.equals(List.of(getValue,getValue,r.adsImplementation()+"->i()Z",getValue)),"readiness method references");
+    check(types.equals(List.of(r.observable(),r.readyState(),r.observable(),r.adsInterface(),r.adsImplementation(),r.observable(),r.readinessState())),"readiness type references");
+    check(branches.equals(List.of(8,6,4)),"readiness branch offsets");
     var s=normalizedBody(m.get(SYN),Set.of());
     check(s.get(0).equals("AND_INT_LIT8 a=0 b=4 literal=63") && s.get(2).equals("CONST_16 a=2 literal=63") && s.get(3).equals("IF_NE a=2 b=0 target=34") && s.get(38).equals("THROW a=1"),"required-field validation");
     check(s.get(23).equals("AND_INT_LIT16 a=4 b=4 literal=256") && s.get(24).equals("IF_NEZ a=4 target=31") && s.get(25).equals("IF_NE a=5 b=6 target=28"),"synthetic fullness logic");
     check(normalizedBody(m.get(ORD),Set.of()).get(9).equals("IF_NE a=1 b=2 target=12"),"ordinary fullness logic");
   }
-  static void preflight(Path xapk,Path originalDir) throws Exception {
-    check(sha(xapk).equals("88ffdaa3156e996bf32e94a3529ad91af16834c666dd739aa25a69b6a1cb6f36"),"archive hash");
-    check(inventory(originalDir).equals(HASHES.keySet()),"original APK inventory");
+  void preflight(Path xapk,Path originalDir) throws Exception {
+    check(sha(xapk).equals(fixture.archiveHash()),"archive hash");
+    check(inventory(originalDir).equals(fixture.hashes().keySet()),"original APK inventory");
     try(var z=new ZipFile(xapk.toFile())) { var e=entries(z); check(e.keySet().equals(Set.of("com.duolingo.apk","config.arm64_v8a.apk","config.xxxhdpi.apk","manifest.json","icon.png")),"archive inventory");
-      for(var n:HASHES.keySet()) { Path p=originalDir.resolve(n); check(sha(p).equals(HASHES.get(n)),"component hash "+n); try(var in=z.getInputStream(e.get(n))) { check(hex(MessageDigest.getInstance("SHA-256").digest(in.readAllBytes())).equals(HASHES.get(n)),"archived component "+n); } signature(p,null,ORIGINAL_CERT); }
+      for(var n:fixture.hashes().keySet()) { Path p=originalDir.resolve(n); check(sha(p).equals(fixture.hashes().get(n)),"component hash "+n); try(var in=z.getInputStream(e.get(n))) { check(hex(MessageDigest.getInstance("SHA-256").digest(in.readAllBytes())).equals(fixture.hashes().get(n)),"archived component "+n); } signature(p,null,ORIGINAL_CERT); }
     }
-    originalShapes(scan(originalDir.resolve("com.duolingo.apk"))); System.out.println("PASS preflight: pinned archive, components, signatures, target shapes and callers");
+    Path base=originalDir.resolve("com.duolingo.apk"); originalShapes(scan(base));
+    try(var apk=new ZipFile(base.toFile())) { expectedProfileCounts(readAssetProfiles(apk,profileDexes(apk))); }
+    System.out.printf("PASS preflight: pinned archive, components, signatures, target shapes, references, callers and profiles (%d DEX, %d methods)%n", fixture.profileDexes(),fixture.profileMethods());
   }
-  static void verifyRaw(Path originalBase, Path patchedBase) throws Exception {
+  void verifyRaw(Path originalBase, Path patchedBase) throws Exception {
     var before=scan(originalBase); var after=scan(patchedBase); originalShapes(before);
-    shape(after.get(ORD),65537,13,13,1,0,16,29); shape(after.get(SYN),69633,18,15,3,0,41,75); shape(after.get(TARGET),17,3,1,0,0,2,2);
+    shape(after.get(ORD),65537,13,13,1,0,16,29); shape(after.get(SYN),69633,18,15,3,0,41,75); shape(after.get(fixture.readiness().target()),17,3,1,0,0,2,2);
     var o=normalizedBody(after.get(ORD),Set.of()); var s=normalizedBody(after.get(SYN),Set.of());
     check(o.get(1).equals("CONST_16 a=1 literal=25"),"ordinary insertion");
     check(s.get(5).equals("CONST_16 a=5 literal=25") && s.get(6).equals("AND_INT_LIT16 a=4 b=4 literal=-257"),"synthetic insertions");
     check(normalizedBody(before.get(ORD),Set.of()).equals(normalizedBody(after.get(ORD),Set.of(1))),"ordinary branch/instruction mismatch");
     check(normalizedBody(before.get(SYN),Set.of()).equals(normalizedBody(after.get(SYN),Set.of(5,6))),"synthetic branch/instruction mismatch");
-    check(normalizedBody(after.get(TARGET),Set.of()).equals(List.of("CONST_4 a=0 literal=0","RETURN a=0")),"readiness stub");
+    check(normalizedBody(after.get(fixture.readiness().target()),Set.of()).equals(List.of("CONST_4 a=0 literal=0","RETURN a=0")),"readiness stub");
     check(before.keySet().equals(after.keySet()),"energy/caller method inventory");
-    for(String d:before.keySet()) if(!Set.of(ORD,SYN,TARGET).contains(d)) { Method a=before.get(d), b=after.get(d); check(a.getAccessFlags()==b.getAccessFlags(),"flags changed "+d); if(a.getImplementation()==null || b.getImplementation()==null) { check(a.getImplementation()==null && b.getImplementation()==null,"implementation changed "+d); continue; } check(a.getImplementation().getRegisterCount()==b.getImplementation().getRegisterCount() && header(a,2)==header(b,2) && header(a,4)==header(b,4) && header(a,12)==header(b,12) && handlers(a).equals(handlers(b)) && normalizedBody(a,Set.of()).equals(normalizedBody(b,Set.of())),"untouched method changed: "+d); }
+    for(String d:before.keySet()) if(!Set.of(ORD,SYN,fixture.readiness().target()).contains(d)) { Method a=before.get(d), b=after.get(d); check(a.getAccessFlags()==b.getAccessFlags(),"flags changed "+d); if(a.getImplementation()==null || b.getImplementation()==null) { check(a.getImplementation()==null && b.getImplementation()==null,"implementation changed "+d); continue; } check(a.getImplementation().getRegisterCount()==b.getImplementation().getRegisterCount() && header(a,2)==header(b,2) && header(a,4)==header(b,4) && header(a,12)==header(b,12) && handlers(a).equals(handlers(b)) && normalizedBody(a,Set.of()).equals(normalizedBody(b,Set.of())),"untouched method changed: "+d); }
     System.out.println("PASS raw DEX shapes, integrity, insertions, branches, callers and energy methods");
   }
   static final String PROF="assets/dexopt/baseline.prof", META="assets/dexopt/baseline.profm", EMBED="assets/art-profile/baseline.prof";
@@ -178,21 +213,25 @@ public class Verify61045 {
     check(expected.keySet().equals(actual.keySet()),label+" DEX membership mismatch");
     for(String key:expected.keySet()) { var a=expected.get(key); var b=actual.get(key); check(a.classes().equals(b.classes()),label+" class identity mismatch: "+key); check(a.methods().keySet().equals(b.methods().keySet()),label+" method identity mismatch: "+key); check(a.methods().equals(b.methods()),label+" method flags mismatch: "+key); }
   }
-  static void verifyProfiles(Path originalBase,Path patchedBase) throws Exception {
-    check(sha(originalBase).equals(HASHES.get("com.duolingo.apk")),"original base hash"); try(var a=new ZipFile(originalBase.toFile()); var b=new ZipFile(patchedBase.toFile())) {
+  void expectedProfileCounts(Map<String,ProfileView> profile) {
+    int methods=profile.values().stream().mapToInt(v->v.methods().size()).sum();
+    check(profile.size()==fixture.profileDexes() && methods==fixture.profileMethods(),"profile expected membership/count");
+  }
+  void verifyProfiles(Path originalBase,Path patchedBase) throws Exception {
+    check(sha(originalBase).equals(fixture.hashes().get("com.duolingo.apk")),"original base hash"); try(var a=new ZipFile(originalBase.toFile()); var b=new ZipFile(patchedBase.toFile())) {
       var x=readAssetProfiles(a,profileDexes(a)); var dexes=profileDexes(b); var y=readAssetProfiles(b,dexes); var z=readEmbeddedProfile(b,dexes);
-      sameProfiles(x,y,"asset profile"); sameProfiles(x,z,"embedded profile"); int methods=x.values().stream().mapToInt(v->v.methods().size()).sum(); check(x.size()==9 && methods==66340,"profile expected membership/count"); System.out.println("PASS profiles: 9 DEX, 66340 method identities/flags; original, assets and embedded equal");
+      sameProfiles(x,y,"asset profile"); sameProfiles(x,z,"embedded profile"); expectedProfileCounts(x); System.out.printf("PASS profiles: %d DEX, %d method identities/flags; original, assets and embedded equal%n", fixture.profileDexes(),fixture.profileMethods());
     }
   }
 
-  static void verifyOutput(Path originalDir,Path patchedDir,Path expectedCert) throws Exception {
-    check(inventory(originalDir).equals(HASHES.keySet()) && inventory(patchedDir).equals(HASHES.keySet()),"output APK inventory"); byte[] cert=Files.readAllBytes(expectedCert);
-    for(String n:HASHES.keySet()) signature(patchedDir.resolve(n),cert,null);
+  void verifyOutput(Path originalDir,Path patchedDir,Path expectedCert) throws Exception {
+    check(inventory(originalDir).equals(fixture.hashes().keySet()) && inventory(patchedDir).equals(fixture.hashes().keySet()),"output APK inventory"); byte[] cert=Files.readAllBytes(expectedCert);
+    for(String n:fixture.hashes().keySet()) signature(patchedDir.resolve(n),cert,null);
     verifyRaw(originalDir.resolve("com.duolingo.apk"),patchedDir.resolve("com.duolingo.apk"));
     verifyProfiles(originalDir.resolve("com.duolingo.apk"),patchedDir.resolve("com.duolingo.apk"));
-    for(String n:HASHES.keySet()) { try(var a=new ZipFile(originalDir.resolve(n).toFile()); var b=new ZipFile(patchedDir.resolve(n).toFile())) {
-      var ae=entries(a); var be=entries(b); var ak=new HashSet<>(ae.keySet()); var bk=new HashSet<>(be.keySet()); ak.removeIf(Verify61045::signing); bk.removeIf(Verify61045::signing); ak.removeIf(x->ae.get(x).isDirectory()); bk.removeIf(x->be.get(x).isDirectory()); if(n.equals("com.duolingo.apk")) { check(!ak.contains(EMBED) && bk.contains(EMBED),"embedded profile inventory"); ak.add(EMBED); } check(ak.equals(bk),"ZIP inventory changed: "+n);
-      for(String e:ak) if(!(n.equals("com.duolingo.apk") && (e.equals("classes.dex") || e.equals("classes5.dex") || e.equals(PROF) || e.equals(META) || e.equals(EMBED)))) { try(var ai=a.getInputStream(ae.get(e)); var bi=b.getInputStream(be.get(e))) { check(Arrays.equals(digest("SHA-256",ai.readAllBytes()),digest("SHA-256",bi.readAllBytes())),"payload changed: "+n+" "+e); } }
+    for(String n:fixture.hashes().keySet()) { try(var a=new ZipFile(originalDir.resolve(n).toFile()); var b=new ZipFile(patchedDir.resolve(n).toFile())) {
+      var ae=entries(a); var be=entries(b); var ak=new HashSet<>(ae.keySet()); var bk=new HashSet<>(be.keySet()); ak.removeIf(VerifyDuolingo::signing); bk.removeIf(VerifyDuolingo::signing); ak.removeIf(x->ae.get(x).isDirectory()); bk.removeIf(x->be.get(x).isDirectory()); if(n.equals("com.duolingo.apk")) { check(!ak.contains(EMBED) && bk.contains(EMBED),"embedded profile inventory"); ak.add(EMBED); } check(ak.equals(bk),"ZIP inventory changed: "+n);
+      for(String e:ak) if(!(n.equals("com.duolingo.apk") && (e.equals("classes.dex") || e.equals(fixture.readiness().dex()) || e.equals(PROF) || e.equals(META) || e.equals(EMBED)))) { try(var ai=a.getInputStream(ae.get(e)); var bi=b.getInputStream(be.get(e))) { check(Arrays.equals(digest("SHA-256",ai.readAllBytes()),digest("SHA-256",bi.readAllBytes())),"payload changed: "+n+" "+e); } }
     }}
     System.out.println("PASS output signatures, complete inventory and unchanged non-target payloads");
   }
@@ -225,7 +264,7 @@ public class Verify61045 {
     check(changed,"profile mutation unavailable: "+kind); return Map.entry(EMBED,embeddedFile(parts));
   }
 
-  static void mutate(Path inputApk,String kind,Path outputApk) throws Exception {
+  void mutate(Path inputApk,String kind,Path outputApk) throws Exception {
     check(!Files.exists(outputApk),"mutation output exists"); check(!inputApk.toAbsolutePath().normalize().equals(outputApk.toAbsolutePath().normalize()),"mutation input equals output");
     if(kind.startsWith("profile-")) {
       Map.Entry<String,byte[]> mutation; try(var in=new ZipFile(inputApk.toFile())) { mutation=profileMutation(in,kind); }
@@ -236,7 +275,7 @@ public class Verify61045 {
     var methods=scan(inputApk); Method m; String dex; int pos; byte[] old, replacement;
     switch(kind) {
       case "energy-mask" -> { m=methods.get(SYN); dex="classes.dex"; pos=start(m)+2; old=new byte[]{4,63}; replacement=new byte[]{4,62}; }
-      case "interstitial-registers" -> { m=methods.get(TARGET); dex="classes5.dex"; pos=start(m)-16; old=new byte[]{3,0}; replacement=new byte[]{4,0}; }
+      case "interstitial-registers" -> { m=methods.get(fixture.readiness().target()); dex=fixture.readiness().dex(); pos=start(m)-16; old=new byte[]{3,0}; replacement=new byte[]{4,0}; }
       case "energy-branch" -> { m=methods.get(ORD); dex="classes.dex"; var i=(DexBackedInstruction)ins(m).get(10); pos=i.instructionStart+2; old=new byte[]{4,0}; replacement=new byte[]{5,0}; }
       default -> throw new IllegalArgumentException("unknown mutation: "+kind);
     }
@@ -248,11 +287,13 @@ public class Verify61045 {
     System.out.println("PASS created mutation "+kind+": "+outputApk);
   }
   public static void main(String[] args) throws Exception {
-    if(args.length==3 && args[0].equals("preflight")) preflight(Path.of(args[1]),Path.of(args[2]));
-    else if(args.length==3 && args[0].equals("profiles")) verifyProfiles(Path.of(args[1]),Path.of(args[2]));
-    else if(args.length==3 && args[0].equals("raw")) verifyRaw(Path.of(args[1]),Path.of(args[2]));
-    else if(args.length==4 && args[0].equals("output")) verifyOutput(Path.of(args[1]),Path.of(args[2]),Path.of(args[3]));
-    else if(args.length==4 && args[0].equals("mutate")) mutate(Path.of(args[1]),args[2],Path.of(args[3]));
-    else throw new IllegalArgumentException("usage: preflight XAPK DIR | profiles ORIGINAL PATCHED | raw ORIGINAL PATCHED | output ORIGINAL_DIR PATCHED_DIR CERT | mutate INPUT KIND OUTPUT");
+    if(args.length<2 || !FIXTURES.containsKey(args[0])) throw new IllegalArgumentException("expected version: 6.104.5 or 6.107.4");
+    var verifier=new VerifyDuolingo(FIXTURES.get(args[0]));
+    if(args.length==4 && args[1].equals("preflight")) verifier.preflight(Path.of(args[2]),Path.of(args[3]));
+    else if(args.length==4 && args[1].equals("profiles")) verifier.verifyProfiles(Path.of(args[2]),Path.of(args[3]));
+    else if(args.length==4 && args[1].equals("raw")) verifier.verifyRaw(Path.of(args[2]),Path.of(args[3]));
+    else if(args.length==5 && args[1].equals("output")) verifier.verifyOutput(Path.of(args[2]),Path.of(args[3]),Path.of(args[4]));
+    else if(args.length==5 && args[1].equals("mutate")) verifier.mutate(Path.of(args[2]),args[3],Path.of(args[4]));
+    else throw new IllegalArgumentException("usage: VERSION (preflight XAPK DIR | profiles ORIGINAL PATCHED | raw ORIGINAL PATCHED | output ORIGINAL_DIR PATCHED_DIR CERT | mutate INPUT KIND OUTPUT)");
   }
 }
