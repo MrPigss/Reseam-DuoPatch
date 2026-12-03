@@ -20,12 +20,11 @@ private data class ReadinessTarget(
 
 private val readinessTargets =
     mapOf(
-        "6.104.5" to ReadinessTarget(4, "Lf7l;", "Lyd0;", "Lxt40;", "Lk7l;", "Lmsh;", "Llth;", "Lawh;"),
         "6.107.4" to ReadinessTarget(5, "Leol;", "Log9;", "Lw370;", "Ljol;", "Lr5i;", "Lq6i;", "Lg9i;"),
     )
 
 val interstitialPatch =
-    patch("Disable interstitial readiness") {
+    patch(DuolingoPatchStrings.interstitial) {
         compatibleWith(CompatiblePackage("com.duolingo", readinessTargets.keys.toList()))
         execute {
             val version = manifest.versionName

@@ -22,17 +22,12 @@ public class VerifyDuolingo {
     String target() { return owner+"->a()Z"; }
   }
   record Fixture(String archiveHash, Map<String,String> hashes, Readiness readiness, int profileDexes, int profileMethods) {}
-  static final Map<String,Fixture> FIXTURES=Map.of(
-    "6.104.5", new Fixture("88ffdaa3156e996bf32e94a3529ad91af16834c666dd739aa25a69b6a1cb6f36",
-      Map.of("com.duolingo.apk","6639406ae10ced95627b0730261c500f6ddcc02d1b4d1704ee4b38fe3791e335", "config.arm64_v8a.apk","1acec42e8bf9eb4acdb08e44627ff30f34b55b95a21c660f8dded37cf3204e89", "config.xxxhdpi.apk","b75c3dd346a521c09660697510c85c453d6a75157c7cdce17acf35df1400202c"),
-      new Readiness("classes5.dex", "Lf7l;", "Lyd0;", "Lxt40;", "Lk7l;", "Lmsh;", "Llth;", "Lawh;",
-        Set.of("Lyd0;->E(Lvp8;Lgpr;Lfpp;Lsp8;)Ljava/lang/Object;", "Lcom/duolingo/sessionend/NetworkInterstitialAdFragment;->onViewCreated(Lfza0;Landroid/os/Bundle;)V")),
-      9, 66340),
-    "6.107.4", new Fixture("95a1ad74eb7beea826efa219dc3b166dc53fb1172bf0206150c9e6c411d886ef",
+  static final String VERSION="6.107.4";
+  static final Fixture FIXTURE=new Fixture("95a1ad74eb7beea826efa219dc3b166dc53fb1172bf0206150c9e6c411d886ef",
       Map.of("com.duolingo.apk","63c35ef7e6dfb35dd281bc34f84412b21ce36aa5c17190fd930010d27df25182", "config.arm64_v8a.apk","a61dd7b62c26ad52c02db82fb25095d047ed8b291ca3692616d221717bf4b8bd", "config.xxxhdpi.apk","9257ebd7a878bdd8cbc3a1632dc14c3a323ded15ef82644b6c0e0eedebb48695"),
       new Readiness("classes6.dex", "Leol;", "Log9;", "Lw370;", "Ljol;", "Lr5i;", "Lq6i;", "Lg9i;",
         Set.of("Log9;->w(Lia4;Lets;Lv9n;Lga9;)Ljava/lang/Object;", "Lcom/duolingo/sessionend/NetworkInterstitialAdFragment;->onViewCreated(Luqd0;Landroid/os/Bundle;)V")),
-      10, 69776));
+      10, 69776);
   final Fixture fixture;
   VerifyDuolingo(Fixture fixture) { this.fixture=fixture; }
   static final String ORIGINAL_CERT="1233ff6de4c70ef4d7deae54af15b167fc7cfd2539517bd2175870f3cb771731";
@@ -224,16 +219,44 @@ public class VerifyDuolingo {
     }
   }
 
+  static final String RUNTIME_DEX="classes11.dex";
+  static final Map<String,String> BASE_RUNTIME_HASHES=Map.of(
+      RUNTIME_DEX,"4b206a755b311b5526d9748c2975618b97290fa459df815950e5cddd6766f88d",
+      "AndroidManifest.xml","1ad1d3a5e82e3cc307d2b0e1582e1568959c2da9293ea555be30f4e76d88ec42");
+
   void verifyOutput(Path originalDir,Path patchedDir,Path expectedCert) throws Exception {
     check(inventory(originalDir).equals(fixture.hashes().keySet()) && inventory(patchedDir).equals(fixture.hashes().keySet()),"output APK inventory"); byte[] cert=Files.readAllBytes(expectedCert);
     for(String n:fixture.hashes().keySet()) signature(patchedDir.resolve(n),cert,null);
     verifyRaw(originalDir.resolve("com.duolingo.apk"),patchedDir.resolve("com.duolingo.apk"));
     verifyProfiles(originalDir.resolve("com.duolingo.apk"),patchedDir.resolve("com.duolingo.apk"));
+    verifyPayloads(originalDir,patchedDir);
+    System.out.println("PASS output signatures, complete inventory, pinned runtime and unchanged non-target payloads");
+  }
+  void verifyPayloads(Path originalDir,Path patchedDir) throws Exception {
     for(String n:fixture.hashes().keySet()) { try(var a=new ZipFile(originalDir.resolve(n).toFile()); var b=new ZipFile(patchedDir.resolve(n).toFile())) {
-      var ae=entries(a); var be=entries(b); var ak=new HashSet<>(ae.keySet()); var bk=new HashSet<>(be.keySet()); ak.removeIf(VerifyDuolingo::signing); bk.removeIf(VerifyDuolingo::signing); ak.removeIf(x->ae.get(x).isDirectory()); bk.removeIf(x->be.get(x).isDirectory()); if(n.equals("com.duolingo.apk")) { check(!ak.contains(EMBED) && bk.contains(EMBED),"embedded profile inventory"); ak.add(EMBED); } check(ak.equals(bk),"ZIP inventory changed: "+n);
-      for(String e:ak) if(!(n.equals("com.duolingo.apk") && (e.equals("classes.dex") || e.equals(fixture.readiness().dex()) || e.equals(PROF) || e.equals(META) || e.equals(EMBED)))) { try(var ai=a.getInputStream(ae.get(e)); var bi=b.getInputStream(be.get(e))) { check(Arrays.equals(digest("SHA-256",ai.readAllBytes()),digest("SHA-256",bi.readAllBytes())),"payload changed: "+n+" "+e); } }
+      var ae=entries(a); var be=entries(b); var ak=new HashSet<>(ae.keySet()); var bk=new HashSet<>(be.keySet());
+      ak.removeIf(VerifyDuolingo::signing); bk.removeIf(VerifyDuolingo::signing);
+      ak.removeIf(x->ae.get(x).isDirectory()); bk.removeIf(x->be.get(x).isDirectory());
+      var verified=new HashSet<String>();
+      if(n.equals("com.duolingo.apk")) {
+        check(!ak.contains(EMBED) && bk.contains(EMBED),"embedded profile inventory");
+        check(!ak.contains(RUNTIME_DEX) && bk.containsAll(BASE_RUNTIME_HASHES.keySet()),"runtime inventory: "+n);
+        for(var pin:BASE_RUNTIME_HASHES.entrySet()) {
+          try(var in=b.getInputStream(be.get(pin.getKey()))) {
+            check(hex(digest("SHA-256",in.readAllBytes())).equals(pin.getValue()),"runtime hash mismatch: "+n+" "+pin.getKey());
+          }
+        }
+        ak.add(EMBED); ak.add(RUNTIME_DEX);
+        verified.addAll(BASE_RUNTIME_HASHES.keySet());
+        verified.addAll(Set.of("classes.dex",fixture.readiness().dex(),PROF,META,EMBED));
+      }
+      check(ak.equals(bk),"ZIP inventory changed: "+n);
+      for(String e:ak) if(!verified.contains(e)) {
+        try(var ai=a.getInputStream(ae.get(e)); var bi=b.getInputStream(be.get(e))) {
+          check(Arrays.equals(digest("SHA-256",ai.readAllBytes()),digest("SHA-256",bi.readAllBytes())),"payload changed: "+n+" "+e);
+        }
+      }
     }}
-    System.out.println("PASS output signatures, complete inventory and unchanged non-target payloads");
   }
   static void put32(byte[] b,int at,int value) { for(int i=0;i<4;i++) b[at+i]=(byte)(value >>> (8*i)); }
   static int int32(byte[] b,int at) { return (b[at]&255) | (b[at+1]&255)<<8 | (b[at+2]&255)<<16 | b[at+3]<<24; }
@@ -287,13 +310,12 @@ public class VerifyDuolingo {
     System.out.println("PASS created mutation "+kind+": "+outputApk);
   }
   public static void main(String[] args) throws Exception {
-    if(args.length<2 || !FIXTURES.containsKey(args[0])) throw new IllegalArgumentException("expected version: 6.104.5 or 6.107.4");
-    var verifier=new VerifyDuolingo(FIXTURES.get(args[0]));
-    if(args.length==4 && args[1].equals("preflight")) verifier.preflight(Path.of(args[2]),Path.of(args[3]));
-    else if(args.length==4 && args[1].equals("profiles")) verifier.verifyProfiles(Path.of(args[2]),Path.of(args[3]));
-    else if(args.length==4 && args[1].equals("raw")) verifier.verifyRaw(Path.of(args[2]),Path.of(args[3]));
-    else if(args.length==5 && args[1].equals("output")) verifier.verifyOutput(Path.of(args[2]),Path.of(args[3]),Path.of(args[4]));
-    else if(args.length==5 && args[1].equals("mutate")) verifier.mutate(Path.of(args[2]),args[3],Path.of(args[4]));
-    else throw new IllegalArgumentException("usage: VERSION (preflight XAPK DIR | profiles ORIGINAL PATCHED | raw ORIGINAL PATCHED | output ORIGINAL_DIR PATCHED_DIR CERT | mutate INPUT KIND OUTPUT)");
+    var verifier=new VerifyDuolingo(FIXTURE);
+    if(args.length==3 && args[0].equals("preflight")) verifier.preflight(Path.of(args[1]),Path.of(args[2]));
+    else if(args.length==3 && args[0].equals("profiles")) verifier.verifyProfiles(Path.of(args[1]),Path.of(args[2]));
+    else if(args.length==3 && args[0].equals("raw")) verifier.verifyRaw(Path.of(args[1]),Path.of(args[2]));
+    else if(args.length==4 && args[0].equals("output")) verifier.verifyOutput(Path.of(args[1]),Path.of(args[2]),Path.of(args[3]));
+    else if(args.length==4 && args[0].equals("mutate")) verifier.mutate(Path.of(args[1]),args[2],Path.of(args[3]));
+    else throw new IllegalArgumentException("usage: preflight XAPK DIR | profiles ORIGINAL PATCHED | raw ORIGINAL PATCHED | output ORIGINAL_DIR PATCHED_DIR CERT | mutate INPUT KIND OUTPUT");
   }
 }

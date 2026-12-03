@@ -1,77 +1,81 @@
 # Local verification
 
-These fixtures pin the arm64-v8a/xxxhdpi split set for each version, not all APK variants or device behavior.
+This fixture pins the arm64-v8a/xxxhdpi split set for Duolingo 6.107.4, not all APK variants or device behavior.
 
 | Version (build code) | Readiness target (DEX, zero-based index) | Profile DEX / methods | Energy required-field helper |
 |---|---|---|---|
 | 6.107.4 (2510) | `Leol;->a()Z` (`classes6.dex`, 5) | 10 / 69,776 | `nxq.P` |
-| 6.104.5 (2494) | `Lf7l;->a()Z` (`classes5.dex`, 4) | 9 / 66,340 | `nvi.k0` |
 
-`VerifyDuolingo` uses installed JADX dexlib and cached Android apksig. Preflight pins the archive, split hashes and original signer, then checks DEX integrity, original targets/headers (including zero tries), readiness references/branches and the two exact callers, and validates the original profiles. Output verification allows only `classes.dex`, that version's readiness DEX and the verified profile paths to change; it checks the raw edits, callers, other payloads and signed splits. `verify_energy.py` models 5,120 inputs using fresh JADX fallback output; do not run it with `-O`.
+`VerifyDuolingo` uses installed JADX dexlib and cached Android apksig. Preflight pins the archive, split hashes and original signer, then checks DEX integrity, original targets/headers (including zero tries), readiness references/branches and the two exact callers, and validates the original profiles. Output verification checks the raw edits in `classes.dex` and the readiness DEX (`classes6.dex`), the callers, the profiles and the signatures on all three APKs. Apart from those edits and the two runtime pins below, it requires the original payload inventory and bytes. `verify_energy.py` models 5,120 inputs using fresh JADX fallback output; do not run it with `-O`.
 
 ## Offline preflight (from `my-patches/`)
 
 ```sh
 set -eu
 ROOT="$PWD"
-VERSION=6.107.4
 XAPK="$ROOT/../Duolingo_+Learn+Languages_6.107.4_APKPure.xapk"
 XAPK_SHA=95a1ad74eb7beea826efa219dc3b166dc53fb1172bf0206150c9e6c411d886ef
-# For 6.104.5, set VERSION=6.104.5, XAPK to the matching build 2494 archive,
-# and XAPK_SHA=88ffdaa3156e996bf32e94a3529ad91af16834c666dd739aa25a69b6a1cb6f36.
-RUN=$(mktemp -d "/tmp/duolingo-$VERSION-verify.XXXXXX")
+RUN=$(mktemp -d "/tmp/duolingo-6.107.4-verify.XXXXXX")
 INPUT="$RUN/original"
 mkdir "$INPUT"
 printf '%s  %s\n' "$XAPK_SHA" "$XAPK" | shasum -a 256 -c -
 unzip -q "$XAPK" com.duolingo.apk config.arm64_v8a.apk config.xxxhdpi.apk -d "$INPUT"
-JAVA17="$HOME/.sdkman/candidates/java/17.0.15-tem"
-DEXLIB=/opt/homebrew/Cellar/jadx/1.5.6/libexec/lib/jadx-1.5.6-all.jar
-APKSIG="$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools.build/apksig/9.4.1/4b5fb2950c949258167c18b868e66d7a6f49ec3a/apksig-9.4.1.jar"
+: "${JAVA17:?Set JAVA17 to the JDK 17 directory}"
+: "${DEXLIB:?Set DEXLIB to the JADX 1.5.6 all-in-one JAR}"
+: "${APKSIG:?Set APKSIG to the Android apksig 9.4.1 JAR}"
 CP="$RUN:$DEXLIB:$APKSIG"
 "$JAVA17/bin/javac" -cp "$DEXLIB:$APKSIG" -d "$RUN" tests/VerifyDuolingo.java
-verify() { "$JAVA17/bin/java" -Xmx3g -cp "$CP" VerifyDuolingo "$VERSION" "$@"; }
+verify() { "$JAVA17/bin/java" -Xmx3g -cp "$CP" VerifyDuolingo "$@"; }
 verify preflight "$XAPK" "$INPUT"
 ```
 
 ## Compile, build and patch without replacing existing artifacts
 
-Run in the same shell. Use only a locally cached Gradle 9.8.0 wrapper distribution and dependencies: `--offline` does not prevent the wrapper from downloading Gradle itself if the distribution is missing. Copy the sources into the fresh directory so neither a compile nor a bundle build overwrites the existing build artifacts.
+Run in the same shell. Use the published Reseam 1.3.1 plugin and SDK; add `--offline` only after the wrapper distribution and dependencies are cached. Build in a fresh workspace to preserve existing artifacts.
 
 ```sh
+unset RESEAM_WORKSPACE RELEASE_TOKEN
+export JAVA_HOME="$JAVA17"
+export ANDROID_HOME="${ANDROID_HOME:?Set ANDROID_HOME to the SDK with Android Platform 36}"
 mkdir "$RUN/workspace"
-( tar -cf - apps/example/patch/src gradle gradlew settings.gradle.kts manifest.toml ) |
+( tar -cf - apps/example/patch/build.gradle.kts apps/example/patch/src gradle gradlew settings.gradle.kts manifest.toml ) |
   tar -xf - -C "$RUN/workspace"
+
+# Get the exact SDK and Kotlin stdlib selected by Gradle.
+cat > "$RUN/classpath.gradle" <<'EOF'
+gradle.beforeProject { p ->
+    if (p.path == ':apps:example:patch') {
+        p.tasks.register('printCompileClasspath') {
+            doLast { println p.configurations.getByName('compileClasspath').asPath }
+        }
+    }
+}
+EOF
 ( cd "$RUN/workspace"
-  JAVA_HOME="$JAVA17" ANDROID_HOME="$HOME/Library/Android/sdk" \
-    ./gradlew --offline --no-daemon :apps:example:patch:compileKotlin
+  ./gradlew --no-daemon :apps:example:patch:compileKotlin
+  ./gradlew --no-daemon -q -I "$RUN/classpath.gradle" :apps:example:patch:printCompileClasspath > "$RUN/compile-classpath"
 )
-```
-
-Check both compiled mappings without the native engine, using the same cached SDK and Kotlin stdlib as the compiler:
-
-```sh
-CACHE="$HOME/.gradle/caches/modules-2/files-2.1"
-SDK=$(find "$CACHE/app.reseam/reseam-patch-sdk/0.39.1" -name '*.jar')
-STDLIB=$(find "$CACHE/org.jetbrains.kotlin/kotlin-stdlib/2.4.20" -name '*.jar')
-PATCH_CP="$CP:$RUN/workspace/apps/example/patch/build/classes/kotlin/main:$SDK:$STDLIB"
+PATCH_CP="$CP:$RUN/workspace/apps/example/patch/build/classes/kotlin/main:$(cat "$RUN/compile-classpath")"
 "$JAVA17/bin/javac" -cp "$PATCH_CP" -d "$RUN" tests/VerifyPatchMappings.java
 "$JAVA17/bin/java" -cp "$PATCH_CP" VerifyPatchMappings
 ```
 
-Use the locally built Reseam 0.39.1 CLI (see below) or another verified 0.39.1 build. Stop if unavailable. Set `CLI` to its absolute path. The package key/cert below are the existing Android identity; the bundle publisher key is separate. Neither should be replaced. Do not install or publish as part of this verification.
+For the signed run, use the official Linux x64 CLI matching the plugin pin. Run it in a Linux x64 environment, not directly on macOS. Check the version before using either signing key. The bundle publisher and APK signer are different existing identities; do not replace them. Do not install or publish during verification.
 
 ```sh
-: "${CLI:?Set CLI to the absolute path of an installed Reseam 0.39.1}"
-[ "$("$CLI" --version)" = 'reseam 0.39.1' ]
-export JAVA_HOME="$JAVA17"
+CLI="$RUN/reseam"
+version=$(sed -n 's/.*id("app.reseam.workspace") version "\(.*\)".*/\1/p' settings.gradle.kts)
+curl -fsSL -o "$CLI" "https://cdn.reseam.app/engine/v$version/reseam-linux-x64"
+chmod +x "$CLI"
+cli_version=$("$CLI" --version)
+[ "$cli_version" = "reseam $version" ]
 APKKEY="$ROOT/../patched/reseam.pk8"
 APKCERT="$ROOT/../patched/reseam.der"
 PUB=ad1ecee86cfe34a5449036141d8aaef54cfaf370bea845234096bc588a61367e
 BUNDLE="$RUN/workspace/build/reseam/duolingo-patches.reseam"
 ( cd "$RUN/workspace"
-  JAVA_HOME="$JAVA17" ANDROID_HOME="$HOME/Library/Android/sdk" \
-    RESEAM_BUNDLE_KEY="$HOME/.reseam/bundle-signing.key" RESEAM_BIN="$CLI" \
-    ./gradlew --offline --no-daemon bundle -PreleaseTag=v0.1.1
+  RESEAM_BUNDLE_KEY="$HOME/.reseam/bundle-signing.key" RESEAM_BIN="$CLI" \
+    ./gradlew --no-daemon bundle -PreleaseTag=v0.1.1
 )
 "$CLI" bundle list "$BUNDLE" --trust "$PUB" --verbose
 "$CLI" patch "$INPUT/com.duolingo.apk" --split "$INPUT/config.arm64_v8a.apk" \
@@ -81,18 +85,32 @@ BUNDLE="$RUN/workspace/build/reseam/duolingo-patches.reseam"
 verify output "$INPUT" "$RUN/patched" "$APKCERT"
 ```
 
-Run the full recipe separately on both originals to regress both mappings. In particular, `verify output` requires the false-return stub in the version's exact method and DEX, both callers unchanged, and the other DEX (classes5 vs. classes6) byte-identical. An opposite-version preflight must fail at `archive hash` rather than silently accepting a different fixture.
+Confirm the catalog reports the expected trusted publisher and only `app.example.patches.energyPatch` and `app.example.patches.interstitialPatch`, each listing exactly 6.107.4. `verify output` requires the false-return stub in the exact method and DEX, both callers unchanged, and every original non-target DEX byte-identical. A different original archive must fail preflight at `archive hash`.
+
+Repeat the patch command in fresh output directories with (1) a different valid publisher key in `--trust` and (2) a copy of the bundle with one byte changed in the JAR payload but the signed manifest left intact. Require trust and payload-integrity failures respectively, with no patched APKs. Catalog listing alone does not test payload integrity.
+
+## Reseam 1.3.1 runtime pins (base APK only)
+
+Reseam 1.3.1 adds its [crash-reporting runtime](https://git.reseam.app/reseam/reseam/src/tag/v1.3.1/crates/patcher/src/context/crash_reports.rs) in install mode. Neither patch adds it. The verifier requires these exact SHA-256 values for the uncompressed ZIP entries:
+
+| Base APK entry | SHA-256 |
+|---|---|
+| `classes11.dex` | `4b206a755b311b5526d9748c2975618b97290fa459df815950e5cddd6766f88d` |
+| `AndroidManifest.xml` | `1ad1d3a5e82e3cc307d2b0e1582e1568959c2da9293ea555be30f4e76d88ec42` |
+
+The manifest adds a non-exported `app.reseam.runtime.CrashReports` provider (`com.duolingo.reseam.crashes`, `initOrder=2147483647`) and a query for `app.reseam.manager.crashes`. After a manual engine or fixture bump, compare the parsed original and patched manifests before you update the manifest hash. With only the approved nodes removed, every original event must remain in order. Verify both hashes in a second independent patch run. Do not extend these exceptions to the split APKs.
 
 ## Energy model and guard/branch negatives
 
 ```sh
-JAVA_HOME="$HOME/.sdkman/candidates/java/21.0.6-amzn" jadx -r -m fallback \
+: "${JADX_JAVA_HOME:?Set JADX_JAVA_HOME to a Java 21 directory for JADX}"
+JAVA_HOME="$JADX_JAVA_HOME" jadx -r -m fallback \
   --single-class com.duolingo.core.energy.models.EnergyConfig \
   --single-class-output "$RUN/EnergyConfig.original.java" "$INPUT/com.duolingo.apk"
-JAVA_HOME="$HOME/.sdkman/candidates/java/21.0.6-amzn" jadx -r -m fallback \
+JAVA_HOME="$JADX_JAVA_HOME" jadx -r -m fallback \
   --single-class com.duolingo.core.energy.models.EnergyConfig \
   --single-class-output "$RUN/EnergyConfig.patched.java" "$RUN/patched/com.duolingo.apk"
-python3 tests/verify_energy.py "$VERSION" "$RUN/EnergyConfig.original.java" "$RUN/EnergyConfig.patched.java"
+python3 tests/verify_energy.py "$RUN/EnergyConfig.original.java" "$RUN/EnergyConfig.patched.java"
 for kind in energy-mask interstitial-registers; do
   verify mutate "$INPUT/com.duolingo.apk" "$kind" "$RUN/$kind.apk"
   if [ "$kind" = energy-mask ]; then
@@ -115,7 +133,7 @@ grep -F 'ordinary branch/instruction mismatch' "$RUN/energy-branch.log"
 
 ## Six profile negative tests
 
-Use fresh fixtures from the current version's signed patch run. Each must fail for the specified reason:
+Use fresh fixtures from the 6.107.4 signed patch run. Each must fail for the specified reason:
 
 ```sh
 for spec in 'profile-container|profile section bounds' 'profile-checksum|profile DEX CRC32' \
@@ -130,67 +148,15 @@ done
 
 ## Updating fixture pins
 
-Verify the downloaded archive and split signatures first. Check both raw EnergyConfig constructors against every existing guard. Inspect the new readiness DEX index, ordered references and exact callers before adding a version mapping. Parse the original profiles for membership and method counts, check the required-field helper in fresh JADX fallback output, and pin the new hashes and expectations separately from older inputs. Rerun preflight, patch/output checks, model and negatives for each retained version; never infer a patched result from the original DEX scan alone.
+Version bumps are manual. Verify the downloaded archive and split signatures first. Check both raw EnergyConfig constructors against every existing guard. Inspect the new readiness DEX index, ordered references and exact callers. Parse the original profiles for membership and method counts and verify the required-field helper in fresh JADX fallback output. Replace the single compatibility target and the independent fixture pins, then rerun the mapping, preflight, patch/output, model and negative checks. Do not infer a patched result from the original DEX scan.
 
-Select the correct fixture when reproducing these checks: selecting 6.104.5 for the 6.107.4 archive was rejected at `archive hash`.
+## Historical 6.107.4 / 0.39.1 results
 
-## 6.107.4 / 0.39.1 verified outputs
+A separate macOS build of CLI 0.39.1 passed preflight, offline compilation, the mapping check, trusted two-patch catalog, raw DEX, 10 profile DEX and 69,776 method identities/flags, three output signatures and unchanged non-target payloads. Fresh JADX fallback passed the 5,120-case model. Both engine guards rejected the mutated originals without output. The changed-branch fixture and all six profile negatives failed for their expected reasons.
 
-The macOS CLI was built separately in `../tooling/reseam-0.39.1/source` (paths here are relative to `my-patches/`). The installed 0.28.0 CLI was unchanged. For a fresh build, run from the outer workspace where `tooling/reseam-0.39.1` does not already exist:
+Signed base, arm64-v8a and xxxhdpi APKs are in `../patched-6.107.4/`. The local unpublished bundle and verification logs are in `../tooling/reseam-0.39.1/duolingo-6.107.4/`. Bundle SHA-256: `0360ad7356389007a10b1471002461a80583cd6a0a04b9b8f69a934d4ada4bb2`.
 
-```sh
-set -eu
-mkdir -p tooling
-mkdir tooling/reseam-0.39.1
-cd tooling/reseam-0.39.1
-git clone --depth 1 --branch v0.39.1 https://git.reseam.app/reseam/reseam.git source
-cd source
-test "$(git rev-parse HEAD)" = a47961c6261a7cf61b56d11dbb0b22efd643310e
-export PATH="$HOME/.cargo/bin:$PATH"
-export JAVA_HOME="$HOME/.sdkman/candidates/java/17.0.15-tem"
-export ANDROID_HOME="$HOME/Library/Android/sdk"
-# Uses the pinned Rust 1.98.1 toolchain and the existing boltffi_cli 0.31.0.
-test "$(boltffi --version)" = 'boltffi 0.31.0'
-cargo xtask regen patch-api
-cargo xtask runtime
-cargo build --release -p reseam-cli
-test "$(target/release/reseam --version)" = 'reseam 0.39.1'
-```
-
-Set `CLI` to the absolute path of that `target/release/reseam`. The recipe above passed for 6.107.4 (2510): preflight, offline compilation, both compiled mappings, trusted two-patch bundle, raw DEX, 10 profile DEX and 69,776 method identities/flags, three output signatures and unchanged non-target payloads. Fresh JADX fallback passed the 5,120-case model. Both engine guards rejected the mutated originals without output. The changed-branch fixture and all six profile negatives failed for their expected reasons.
-
-Signed base, arm64-v8a and xxxhdpi APKs are in `../patched-6.107.4/`. Copies matched byte-for-byte (`cmp`), passed `shasum -a 256 -c SHA256SUMS` in that directory, and passed `VerifyDuolingo 6.107.4 output` again against the existing `patched/reseam.der` identity (outer-workspace relative). The local unpublished bundle and verification logs are in `../tooling/reseam-0.39.1/duolingo-6.107.4/`. Bundle SHA-256: `0360ad7356389007a10b1471002461a80583cd6a0a04b9b8f69a934d4ada4bb2`. The fresh run and deliberately invalid negative APKs remain in a separate temporary directory.
-
-No installation, update, ART/device behavior or server behavior was tested. The pinned 6.104.5 original was unavailable for a fresh patch regression. Its compiled mapping passed and its historical results follow.
-
-## Historical 6.104.5 outputs and fixtures (no build or signing)
-
-The paths below are distinct: `INPUT` contains the original splits, `PATCHED` contains the signed output splits, and `FIX` contains the compiled verifier and six deliberately invalid unsigned fixtures. These commands use the historical `Verify61045` class saved in `FIX` and work while the temporary files remain present. Do not mix these files with the 6.107.4 fixture.
-
-```sh
-set -eu
-export JAVA_HOME="$HOME/.sdkman/candidates/java/17.0.15-tem"
-DEXLIB=/opt/homebrew/Cellar/jadx/1.5.6/libexec/lib/jadx-1.5.6-all.jar
-APKSIG="$HOME/.gradle/caches/modules-2/files-2.1/com.android.tools.build/apksig/9.4.1/4b5fb2950c949258167c18b868e66d7a6f49ec3a/apksig-9.4.1.jar"
-: "${FIX:?Set FIX to the saved historical verifier and fixture directory}"
-: "${INPUT:?Set INPUT to the original 6.104.5 split directory}"
-: "${PATCHED:?Set PATCHED to the signed 6.104.5 split directory}"
-CERT=../patched/reseam.der
-CP="$FIX:$DEXLIB:$APKSIG"
-"$JAVA_HOME/bin/java" -Xmx4g -cp "$CP" Verify61045 profiles "$INPUT/com.duolingo.apk" "$PATCHED/com.duolingo.apk"
-"$JAVA_HOME/bin/java" -Xmx4g -cp "$CP" Verify61045 output "$INPUT" "$PATCHED" "$CERT"
-for spec in 'profile-container|profile section bounds' 'profile-checksum|profile DEX CRC32' \
-  'profile-identity|embedded profile method identity mismatch' 'profile-flags|embedded profile method flags mismatch' \
-  'profile-mapping|metadata class mapping' 'profile-key|installed DEX key'; do
-  kind=${spec%%|*}; reason=${spec#*|}
-  if result=$("$JAVA_HOME/bin/java" -Xmx4g -cp "$CP" Verify61045 profiles "$INPUT/com.duolingo.apk" "$FIX/$kind.apk" 2>&1); then
-    echo "unexpected success: $kind"; exit 1
-  fi
-  printf '%s\n' "$result" | grep -F "$reason"
-done
-```
-
-The six existing fixture paths are `$FIX/profile-container.apk`, `$FIX/profile-checksum.apk`, `$FIX/profile-identity.apk`, `$FIX/profile-flags.apk`, `$FIX/profile-mapping.apk`, and `$FIX/profile-key.apk`. They are negative fixtures, not installable outputs.
+No installation, update, ART/device behavior or server behavior was tested. These are not 1.3.1 results.
 
 ## Historical 6.104.5 / 0.39.1 results
 

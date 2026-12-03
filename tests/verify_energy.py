@@ -1,12 +1,12 @@
 """Focused JADX-fallback comparison; no DEX parser or Android runtime emulation.
-Run: python3 tests/verify_energy.py VERSION ORIGINAL_FALLBACK PATCHED_FALLBACK
+Run: python3 tests/verify_energy.py ORIGINAL_FALLBACK PATCHED_FALLBACK
 """
 import re
 import sys
 from pathlib import Path
 
-version, original_path, patched_path = sys.argv[1:]
-required_field_helper = {"6.104.5": "defpackage.nvi.k0(", "6.107.4": "defpackage.nxq.P("}[version]
+original_path, patched_path = sys.argv[1:]
+required_field_helper = "defpackage.nxq.P("
 before, after = (Path(p).read_text() for p in (original_path, patched_path))
 insertions = ["r1 = 25", "r5 = 25", "r4 = r4 & (-257(0xfffffffffffffeff, float:NaN))"]
 for line in insertions:
