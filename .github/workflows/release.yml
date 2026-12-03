@@ -28,12 +28,40 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Install the Reseam CLI and signing key
+      - name: Build the Reseam 0.39.1 CLI from source
+        shell: bash
         run: |
-          mkdir -p engine
           version=$(sed -n 's/.*id("app.reseam.workspace") version "\(.*\)".*/\1/p' settings.gradle.kts)
-          curl -fsSL -o engine/reseam https://cdn.reseam.app/engine/v$version/reseam-linux-x64
-          chmod +x engine/reseam
+          if [[ "$version" != '0.39.1' ]]; then
+            echo "Expected plugin 0.39.1, got '$version'; update pins." >&2
+            exit 1
+          fi
+
+          git clone --depth 1 --branch v0.39.1 \
+            https://git.reseam.app/reseam/reseam.git "$RUNNER_TEMP/reseam-src"
+          cd "$RUNNER_TEMP/reseam-src"
+          expected_commit=a47961c6261a7cf61b56d11dbb0b22efd643310e
+          if [[ "$(git rev-parse HEAD)" != "$expected_commit" ]]; then
+            echo 'Unexpected commit for Reseam v0.39.1' >&2
+            exit 1
+          fi
+
+          sdkmanager --sdk_root="${ANDROID_HOME:?Set ANDROID_HOME}" \
+            'platforms;android-36'
+          rustup toolchain install 1.98.1 --profile minimal \
+            --component rustfmt --component clippy
+          cargo install boltffi_cli --version '=0.31.0' --locked
+          cargo xtask regen patch-api
+          cargo xtask runtime
+          cargo build --release --locked -p reseam-cli
+          install -D -m 755 target/release/reseam "$RESEAM_BIN"
+          if [[ "$("$RESEAM_BIN" --version)" != 'reseam 0.39.1' ]]; then
+            echo 'Expected the built CLI to report reseam 0.39.1' >&2
+            exit 1
+          fi
+
+      - name: Install the signing key
+        run: |
           echo "${{ secrets.BUNDLE_SIGNING_KEY_B64 }}" | base64 -d > bundle-signing.key
 
       - name: Build the bundle

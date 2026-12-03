@@ -23,6 +23,10 @@ Reseam Manager can use the latest published patch source:
 
 After completing local verification, audit tracked files for secrets and binaries. Set `BUNDLE_SIGNING_KEY_B64` privately to the base64-encoded **same** publisher key (base64 is not encryption). The existing tag-triggered workflow can publish the bundle and `patches.json`. Compare its public key with the expected publisher key in [tests/README.md](tests/README.md) before trusting it in Manager. Test installation, lesson limits, ads, login, results, restart and sync on the phone, noting subscription status; test updates separately.
 
+The [release workflow](.github/workflows/release.yml) builds the Linux CLI from
+pinned Reseam 0.39.1 source because its binary download is unavailable. The
+build uses Rust 1.98.1, BoltFFI 0.31.0, JDK 17 and Android SDK platform 36.
+
 The bundle publisher key and APK signing key are different identities. A store-signed installation normally cannot be replaced by a differently signed APK, and Manager may use a different APK identity from the CLI. Sync progress and understand local-data loss before any uninstall; never uninstall automatically.
 
 ## License
